@@ -24,11 +24,23 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--bone);outline-o
 .pill button.on{background:var(--blood);color:#fff}
 .pill button small{display:block;font-size:6.5px;letter-spacing:.14em;font-weight:500;opacity:.75}
 .bar{padding:8px 13px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;row-gap:6px;font-size:10px;color:var(--bone2);letter-spacing:.05em;border-bottom:1px solid #222}
-.fmtsw{display:flex;flex:1 0 100%;gap:2px;background:#161616;border:1px solid var(--line);border-radius:14px;padding:2px;overflow-x:auto;scrollbar-width:none}
+.fmtrow{display:flex;flex:1 0 100%;gap:6px;align-items:stretch;min-width:0}
+.fmtsw{display:flex;flex:1 1 auto;min-width:0;gap:2px;background:#161616;border:1px solid var(--line);border-radius:14px;padding:2px;overflow-x:auto;scrollbar-width:none}
 .fmtsw::-webkit-scrollbar{display:none}
-.fmtsw button{flex:1 0 auto;white-space:nowrap;background:none;border:0;color:var(--bone2);font-size:8px;font-weight:700;letter-spacing:.04em;padding:4px 3px;border-radius:11px;cursor:pointer}
-@media(min-width:420px){.fmtsw button{font-size:8.5px;letter-spacing:.08em;padding:4px 8px}}
+.fmtsw button{flex:1 0 auto;white-space:nowrap;background:none;border:0;color:var(--bone2);font-size:9px;font-weight:700;letter-spacing:.06em;padding:5px 8px;border-radius:11px;cursor:pointer}
 .fmtsw button.on{background:#2E2E2E;color:var(--bone)}
+.fmtsw button[hidden]{display:none}
+.fmtsw button .n{display:inline-block;margin-left:5px;background:var(--blood);color:#fff;border-radius:8px;padding:0 4px;min-width:13px;font-size:8px;line-height:13px;letter-spacing:0;text-align:center;vertical-align:1px}
+.fmtall{flex:0 0 auto;background:#161616;border:1px solid var(--line);border-radius:14px;color:var(--bone2);font-size:9px;font-weight:700;letter-spacing:.08em;padding:0 11px;cursor:pointer;white-space:nowrap}
+.fmtall.on{background:#2E2E2E;color:var(--bone)}
+.fmtmenu{background:#0C0C0C;border-bottom:1px solid #222;padding:2px 13px 4px}
+.fmtmenu[hidden]{display:none}
+.fmtmenu button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;background:none;border:0;border-bottom:1px solid #1C1C1C;color:var(--bone2);font-size:10.5px;font-weight:700;letter-spacing:.1em;padding:11px 2px;cursor:pointer;text-align:left}
+.fmtmenu button:last-child{border-bottom:0}
+.fmtmenu button.has,.fmtmenu button.cur{color:var(--bone)}
+.fmtmenu button.cur i{font-style:normal;color:var(--blood);margin-right:6px}
+.fmtmenu button span{font-size:9px;font-weight:500;letter-spacing:.08em;opacity:.7}
+.fmtmenu button.has span{opacity:1;color:#fff;background:var(--blood);border-radius:9px;padding:2px 7px}
 .prog{flex:1;height:3px;background:#262626;border-radius:2px;overflow:hidden}
 .prog i{display:block;height:100%;background:var(--blood);transition:width .3s}
 .body{padding:13px}
@@ -120,7 +132,8 @@ h4{font-family:'Oswald','Arial Narrow',sans-serif;font-size:13px;letter-spacing:
         <button data-r="Claude" data-role="Shadow">CLAUDE<small>AI-SHADOW</small></button>
       </div>
     </div>
-    <div class="bar"><div class="fmtsw" id="fmtsw"><button data-f="statics">SHOOTING</button><button data-f="memes">MEMES</button><button data-f="branding">BRANDING</button><button data-f="postcards">POSTCARDS</button><button data-f="adcreatives">AD CREATIVES</button><button data-f="video">VIDEO</button></div><span id="phase">REVIEW</span><div class="prog"><i id="prog"></i></div><span id="cnt"></span></div>
+    <div class="bar"><div class="fmtrow"><div class="fmtsw" id="fmtsw"><button data-f="statics">SHOOTING</button><button data-f="memes">MEMES</button><button data-f="branding">BRANDING</button><button data-f="postcards">POSTCARDS</button><button data-f="adcreatives">AD CREATIVES</button><button data-f="concepts">KONZEPTE</button><button data-f="bugi">BUGI</button><button data-f="video">VIDEO</button></div><button class="fmtall" id="fmtall" aria-expanded="false" aria-controls="fmtmenu">&#9776; ALLE</button></div><span id="phase">REVIEW</span><div class="prog"><i id="prog"></i></div><span id="cnt"></span></div>
+    <div class="fmtmenu" id="fmtmenu" hidden></div>
     <div id="view"></div>
   </div>
   <div class="keys" id="keys"></div>
@@ -172,6 +185,14 @@ var FMT={
   Vibe:['Hook/Headline zieht nicht','Kein Scroll-Stop','Motiv zu schwach','Zu brav — kein Edge','Falsche Energie','Zu werblich / Sale-Look'],
   Brand:['Nicht Stay Cold','Logo fehlt/unkenntlich','Zu Mainstream','Farbwelt off','Claim passt nicht zur Marke'],
   Umsetzung:['Text schlecht lesbar','Layout unruhig','Produkt zu klein / unklar','AI-Artefakte','Format falsch (Crop/Ratio)','Zu viel Text']}},
+ concepts:{label:'KONZEPTE',axes:['Idee','Brand','Umsetzung'],fail:{
+  Idee:['Idee zündet nicht','Schon 1000x gesehen','Kein klarer Hook','Zu kompliziert / erklärungsbedürftig','Falsche Zielgruppe','Zu brav — kein Edge'],
+  Brand:['Nicht Stay Cold','Zu Mainstream','Tonalität off','Farbwelt / Look off','Passt nicht zur Szene'],
+  Umsetzung:['Entwurf zu roh zum Bewerten','Zu aufwendig / zu teuer','Unklar, wie umsetzbar','Format / Kanal passt nicht','Timing passt nicht','Details fehlen']}},
+ bugi:{label:'BUGI',axes:['Ausdruck','Model','Produktdarstellung'],fail:{
+  Ausdruck:['Wirkt fake / gestellt','Unrealistisch / übertrieben','Langweilig — kein Scroll-Stop','Zu mainstream / generisch','Zu wenig Power / Aggressivität','Hintergrund zu dreckig / Ghetto','Hintergrund zu hell — dunkler nehmen','Licht flach — mehr Tiefe / Dynamic Range'],
+  Model:['Nicht aus der Kartei / nie confirmt','Nicht die Model-Richtung','Model wiederholt sich zu oft','Wirkt gecastet / Stock','Gesicht verzerrt / AI-Fehler','Hände / Finger off','Face Tattoo'],
+  Produktdarstellung:['Stoff wirkt dünn / billig','Artwork/Logo nicht 1:1 vom echten Design','Print falsch platziert / verzerrt','Farbe stimmt nicht','Cut / Fit falsch dargestellt','Styling-Kombi falsch (z. B. Boots zu Jogger)','Produkt-Feature fehlt (z. B. Glow in the Dark)','Produkt nicht erkennbar','Props nicht edel (Helm / Fahrzeug)']}},
  video:{label:'VIDEO',axes:['Vibe','Brand','Umsetzung'],fail:{
   Vibe:['Kein Mood','Zu soft','Zu gestellt','Stock-Look','Falsche Energie'],
   Brand:['Nicht Stay Cold','Logo fehlt/unkenntlich','Zu clean','Zu Mainstream','Farbwelt off'],
@@ -181,7 +202,8 @@ function cfg(){return FMT[st.format]||FMT.statics}
 var SERVER_TAGS={};
 var st={reviewer:localStorage.getItem('scr-reviewer')||'Max',role:'Decision',
  format:(localStorage.getItem('scr-format')in FMT)?localStorage.getItem('scr-format'):'statics',
- queue:[],idx:0,total:0,session:'',t0:0,pend:null,busy:false,hist:[],fs:false};
+ queue:[],idx:0,total:0,session:'',t0:0,pend:null,busy:false,hist:[],fs:false,
+ counts:(function(){try{return JSON.parse(localStorage.getItem('scr-counts')||'null')}catch(e){return null}})(),autoPick:true};
 
 var V=document.getElementById('view'),KEYS=document.getElementById('keys');
 function $(id){return document.getElementById(id)}
@@ -212,14 +234,50 @@ function askKey(){bar(0,'ZUGANG','');KEYS.textContent='';
  $('ki').onkeydown=function(e){if(e.key==='Enter')$('kg').click()}}
 
 // ---- Format-Schalter ----
+// Direkt sichtbar sind nur Reiter mit offenen Assets (Status=Queued, also
+// noch ohne Decision) plus der gerade gewaehlte. Alle anderen stecken im Menue
+// "ALLE". Solange die Zahlen unbekannt sind (erster Start, Route-Fehler),
+// bleibt ein Reiter vorsichtshalber sichtbar.
+var ORDER=['statics','memes','branding','postcards','adcreatives','concepts','bugi','video'];
+function openN(f){return st.counts&&typeof st.counts[f]==='number'?st.counts[f]:null}
+function pickFmt(f){
+ st.autoPick=false;fmtmenuToggle(false);
+ if(st.format===f){fmtsw();return}
+ st.format=f;localStorage.setItem('scr-format',f);SERVER_TAGS={};fmtsw();load()}
 function fmtsw(){
  var btns=document.querySelectorAll('#fmtsw button');
+ btns.forEach(function(b){var f=b.dataset.f,n=openN(f);
+  b.hidden=!(f===st.format||n===null||n>0);
+  b.innerHTML=esc(FMT[f].label)+(n>0?'<b class="n">'+n+'</b>':'');
+  b.classList.toggle('on',f===st.format);
+  b.onclick=function(){pickFmt(f)}});
  btns.forEach(function(b){
-  b.classList.toggle('on',b.dataset.f===st.format);
-  if(b.dataset.f===st.format){var sw=b.parentNode;if(sw.scrollWidth>sw.clientWidth)sw.scrollLeft=b.offsetLeft-24}
-  b.onclick=function(){if(st.format===b.dataset.f)return;
-   st.format=b.dataset.f;localStorage.setItem('scr-format',st.format);
-   SERVER_TAGS={};fmtsw();load()}})}
+  if(b.dataset.f===st.format){var sw=b.parentNode;if(sw.scrollWidth>sw.clientWidth)sw.scrollLeft=b.offsetLeft-24}});
+ var m=$('fmtmenu');
+ m.innerHTML=ORDER.map(function(f){var n=openN(f);
+  return '<button data-f="'+f+'" class="'+(n>0?'has':'')+(f===st.format?' cur':'')+'"><b>'+(f===st.format?'<i>&#9656;</i>':'')+esc(FMT[f].label)+'</b>'+
+   '<span>'+(n===null?'':n>0?n+' OFFEN':'NICHTS OFFEN')+'</span></button>'}).join('');
+ m.querySelectorAll('button').forEach(function(b){b.onclick=function(){pickFmt(b.dataset.f)}})}
+function fmtmenuToggle(open){var m=$('fmtmenu'),a=$('fmtall');
+ if(open===undefined)open=m.hidden;
+ m.hidden=!open;a.classList.toggle('on',open);a.setAttribute('aria-expanded',open?'true':'false')}
+function refreshCounts(){
+ api('/counts').then(function(d){
+  st.counts=d.counts||null;
+  try{localStorage.setItem('scr-counts',JSON.stringify(st.counts))}catch(x){}
+  // Nur beim App-Start und nur fuer die Decision: ist der gemerkte Reiter leer,
+  // direkt in den ersten Reiter mit offenen Assets springen.
+  var jump=st.autoPick&&st.role==='Decision'&&openN(st.format)===0?ORDER.filter(function(k){return openN(k)>0})[0]:null;
+  st.autoPick=false;
+  if(jump){st.format=jump;localStorage.setItem('scr-format',jump);SERVER_TAGS={};fmtsw();load()}
+  else fmtsw()}).catch(function(){st.autoPick=false})}
+// Die Decision arbeitet ihre Queue ab: Zaehler des offenen Reiters live mitfuehren.
+function syncCount(){
+ if(st.role!=='Decision'||!st.counts)return;
+ var n=Math.max(0,st.queue.length-st.idx);
+ if(st.counts[st.format]!==n){st.counts[st.format]=n;
+  try{localStorage.setItem('scr-counts',JSON.stringify(st.counts))}catch(x){}
+  fmtsw()}}
 
 // ---- Reviewer-Pill ----
 function pill(){
@@ -234,6 +292,7 @@ function pill(){
 // ---- Queue ----
 function load(){
  bar(0,cfg().label,'');KEYS.textContent='';
+ refreshCounts();
  api('/failtags?format='+st.format).then(function(d){SERVER_TAGS=d.tags||{}}).catch(function(){});
  V.innerHTML='<div class="loadbox">LADE '+esc(cfg().label)+'-QUEUE FÜR '+esc(st.reviewer.toUpperCase())+' …</div>';
  api('/queue?reviewer='+encodeURIComponent(st.reviewer)+'&format='+st.format).then(function(d){
@@ -252,6 +311,7 @@ function cur(){return st.queue[st.idx]}
 var ST={Passt:['CONFIRMED','var(--ok)'],Abweichung:['REJECTED','var(--blood)']};
 function card(){
  var a=cur();
+ syncCount();
  if(!a){summary();return}
  bar(st.idx/st.total*100,cfg().label,(st.idx+1)+'/'+st.total);
  KEYS.textContent='RECHTS = CONFIRM · LINKS = REJECT · U = UNDO · KLICK/TIPP AUFS BILD = ZOOM';
@@ -570,6 +630,7 @@ $('viewerundo').onclick=function(){if(!st.hist.length)return;closeViewer(true);u
 })();
 
 // ---- Start ----
+$('fmtall').onclick=function(){fmtmenuToggle()};
 fmtsw();
 pill();
 if(initKey())load();

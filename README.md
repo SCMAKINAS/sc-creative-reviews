@@ -36,7 +36,7 @@ Review-App (index.html in diesem Repo, gehostet via GitHub Pages)
 
 ## Formate
 
-Jedes Review-Format hat eine eigene Airtable-Base und eigene Review-Achsen/Tags. Umschalter in der App (SHOOTING | MEMES | BRANDING | POSTCARDS | AD CREATIVES | VIDEO). API-Aufrufe: `?format=statics|memes|branding|postcards|adcreatives|video` (Default statics). Alle Formate außer video haben zusätzlich einen eigenen Board-Bereich (große Text-Überschrift) für den Figma-Sync.
+Jedes Review-Format hat eine eigene Airtable-Base und eigene Review-Achsen/Tags. Umschalter in der App (SHOOTING | MEMES | BRANDING | POSTCARDS | AD CREATIVES | KONZEPTE | BUGI | VIDEO). Direkt sichtbar sind nur Reiter mit offenen Assets (Status „Queued", Zahl am Reiter) plus der gerade gewählte; alle Formate stehen im Menü „☰ ALLE". Die Zahlen kommen aus `GET /counts`. API-Aufrufe: `?format=statics|memes|branding|postcards|adcreatives|concepts|bugi|video` (Default statics). Alle Formate außer video haben zusätzlich einen eigenen Board-Bereich (große Text-Überschrift) für den Figma-Sync.
 
 | Format | Board-Überschrift | Airtable-Base | Achsen | Prefix |
 |---|---|---|---|---|
@@ -45,6 +45,8 @@ Jedes Review-Format hat eine eigene Airtable-Base und eigene Review-Achsen/Tags.
 | branding | „Branding Shots" (unter „Social Media Content for Approval") | `appPaEX5g0qOOz5L4` | Vibe / Brand / Umsetzung | BRD |
 | postcards | „Post Card Campaign" (unter „Brand Campaign Activations") | `appy3ipkgyDgyrHMJ` | Vibe / Brand / Umsetzung | PCD |
 | adcreatives | „Ad Creatives" (ganz unten im Review-Bereich, je Set eine benannte Section) | `appPaEX5g0qOOz5L4` (Tabellen „Ad Creative Assets" / „Ad Creative Reviews" in der Branding-Base) | Vibe / Brand / Umsetzung | ADC |
+| concepts | „Konzepte / Ideen / Entwürfe" (eigene Zeile unter den Ad Creatives) | `appPaEX5g0qOOz5L4` (Tabellen „Konzept Assets" / „Konzept Reviews" in der Branding-Base) | Idee / Brand / Umsetzung | KON |
+| bugi | „BUGI Shooting" (gleiche Zeile wie „Post Card Campaign", rechts daneben) | `appPaEX5g0qOOz5L4` (Tabellen „BUGI Assets" / „BUGI Reviews" in der Branding-Base) | Ausdruck / Model / Produktdarstellung | BUG |
 | video | *(kein Board-Bereich — `figma:false`)* | `app0okYhD4BJgoEmd` | Vibe / Brand / Umsetzung | VID |
 
 Die Bereichs-Erkennung ist geometrisch: Jedes Bild gehört zur **nächstgelegenen Überschrift seiner Zeile** (Bilder dürfen auch links der Überschrift beginnen — Model-Kartei neben den Statics, Social-Spalten nebeneinander); untere Grenze ist die nächste Überschriften-Zeile darunter. Kleine Labels (< 500 Board-Einheiten hoch) zählen nicht als Überschrift. Social-Zeile aktuell: „Memes" · „Band photos" · „Branding Shots".

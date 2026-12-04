@@ -1,7 +1,7 @@
 // Stay Cold · Creative Review — Figma Board -> Airtable, multi-format
 // Auth: eigener Header x-review-key (deshalb verify_jwt=false).
 //
-// Formate (?format=statics|memes|branding|postcards|adcreatives|video, Default statics): eigener
+// Formate (?format=statics|memes|branding|postcards|adcreatives|concepts|bugi|video, Default statics): eigener
 // Board-Bereich, eigene Airtable-Base, eigene Review-Achsen. Siehe FORMATS unten.
 // video hat KEIN Figma-Gegenstueck (figma:false) — Assets kommen ausschliesslich
 // per Upload/Ingest, sync/layout/baseline/boardmap lehnen dieses Format klar ab.
@@ -139,6 +139,28 @@ const FORMATS: Record<string, Fmt> = {
     column: ["ad creatives"],
     axes: { Vibe: "Fail Vibe", Brand: "Fail Brand", Umsetzung: "Fail Umsetzung" },
     prefix: "ADC", label: "Ad Creatives", nameField: "Titel",
+  },
+  concepts: {
+    // Konzepte / Ideen / Entwuerfe (seit 2026-12-04): fruehe Staende, bevor
+    // produziert wird. Eigener Board-Bereich "Konzepte / Ideen / Entwürfe"
+    // unter den Ad Creatives. Tabellen liegen wie adcreatives in der
+    // Branding-Base (Airtable-PAT ist pro Base freigeschaltet).
+    base: "appPaEX5g0qOOz5L4", assets: "tblAkjiDzLa7B3gL2", reviews: "tbl27ofpjmKfD285P",
+    column: ["konzepte", "concepts"],
+    axes: { Idee: "Fail Idee", Brand: "Fail Brand", Umsetzung: "Fail Umsetzung" },
+    prefix: "KON", label: "Konzepte", nameField: "Titel",
+  },
+  bugi: {
+    // BUGI-Shooting (seit 2026-12-04): Board-Ueberschrift "BUGI Shooting" in
+    // derselben Zeile wie "Post Card Campaign", rechts daneben -> die
+    // Sections "BUGI <Datum> - <Nr> <Produkt>" fallen per nearest-heading
+    // hierher statt zu den Postcards. Achsen wie statics. Das Shooting vom
+    // 25.09. ist durch und am 04.12. vom Board geloescht -- der Reiter ist
+    // fuer die naechsten Pakete.
+    base: "appPaEX5g0qOOz5L4", assets: "tblRYXUF6G77tskJu", reviews: "tbl44UY2BOvrlZRFU",
+    column: ["bugi"],
+    axes: { Ausdruck: "Fail Ausdruck", Model: "Fail Model", Produktdarstellung: "Fail Produktdarstellung" },
+    prefix: "BUG", label: "BUGI Shooting", nameField: "Titel",
   },
   video: {
     // Eigene Base ("Creative Review — Videos"), manueller Upload durch
@@ -1921,6 +1943,30 @@ async function notifyQueue(req: Request) {
   return json({ notified: true, queue: open.length, format: f.key });
 }
 
+// Offene Assets je Format (Status=Queued = wartet auf die Decision). Die App
+// zeigt damit nur Reiter, in denen etwas zu reviewen ist; der Rest steckt im
+// Menue "ALLE". Bewusst reviewer-unabhaengig (ein billiger Filter-Call pro
+// Format statt Assets+Reviews komplett zu laden). Fehler eines Formats =>
+// null, die App blendet den Reiter dann vorsichtshalber ein.
+async function counts() {
+  const keys = Object.keys(FORMATS);
+  const res = await Promise.all(keys.map(async (k) => {
+    const f = FORMATS[k];
+    try {
+      const open = await atAll(
+        f.base, f.assets,
+        "filterByFormula=" + encodeURIComponent(`{Status}="Queued"`) + "&fields[]=Asset%20ID",
+      );
+      return open.length;
+    } catch (_e) {
+      return null;
+    }
+  }));
+  const out: Record<string, number | null> = {};
+  keys.forEach((k, i) => { out[k] = res[i]; });
+  return json({ counts: out });
+}
+
 // Diagnose: prueft den Airtable-Zugriff (PAT!) und liefert Queue-Staende.
 async function skProbe() {
   const t0 = Date.now();
@@ -1993,6 +2039,7 @@ Deno.serve(async (req) => {
     if (route === "vocab") return req.method === "POST" ? await addVocab(req) : await vocab();
     if (route === "assign" && req.method === "POST") return await assign(req);
     if (route === "queue") return await queue(req);
+    if (route === "counts") return await counts();
     if (route === "review" && req.method === "POST") return await review(req);
     if (route === "unreview" && req.method === "POST") return await unreview(req);
     if (route === "rules") return await rules();
