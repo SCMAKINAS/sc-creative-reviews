@@ -1,7 +1,7 @@
 // Stay Cold · Creative Review — Figma Board -> Airtable, multi-format
 // Auth: eigener Header x-review-key (deshalb verify_jwt=false).
 //
-// Formate (?format=statics|memes|branding|postcards|video, Default statics): eigener
+// Formate (?format=statics|memes|branding|postcards|adcreatives|video, Default statics): eigener
 // Board-Bereich, eigene Airtable-Base, eigene Review-Achsen. Siehe FORMATS unten.
 // video hat KEIN Figma-Gegenstueck (figma:false) — Assets kommen ausschliesslich
 // per Upload/Ingest, sync/layout/baseline/boardmap lehnen dieses Format klar ab.
@@ -90,6 +90,7 @@ type Fmt = {
   prefix: string;               // Asset-ID-Praefix
   label: string;                // Anzeigename fuer Notifications
   figma?: boolean;              // false = kein Board-Gegenstueck (sync/layout/baseline/boardmap lehnen ab). Default true.
+  nameField?: string;           // optional: Assets-Feld, in das der Sync den Figma-Node-Namen schreibt (App-Untertitel)
 };
 // figma:false-Formate haben keinen Board-Bereich — sync/layout/baseline/boardmap
 // wuerden sonst mit einem verwirrenden 'Bereich "undefined" nicht gefunden' failen.
@@ -128,6 +129,16 @@ const FORMATS: Record<string, Fmt> = {
     column: ["post card campaign", "postcard"],
     axes: { Vibe: "Fail Vibe", Brand: "Fail Brand", Umsetzung: "Fail Umsetzung" },
     prefix: "PCD", label: "Postcards",
+  },
+  adcreatives: {
+    // Ad Creatives (Paid-Social-Statics, z. B. Evergreen-Sets) seit 2026-12-04.
+    // Eigener Board-Bereich "Ad Creatives" ganz unten im Review-Bereich; je Set
+    // eine benannte Section (= Cluster). KEINE eigene Base: Tabellen liegen in
+    // der Branding-Base, weil das Airtable-PAT pro Base freigeschaltet ist.
+    base: "appPaEX5g0qOOz5L4", assets: "tbllxwfE7gr5M1QQk", reviews: "tbl9iP55jOSwYzQpD",
+    column: ["ad creatives"],
+    axes: { Vibe: "Fail Vibe", Brand: "Fail Brand", Umsetzung: "Fail Umsetzung" },
+    prefix: "ADC", label: "Ad Creatives", nameField: "Titel",
   },
   video: {
     // Eigene Base ("Creative Review — Videos"), manueller Upload durch
@@ -601,6 +612,7 @@ async function sync(req: Request) {
             Batch: batch,
             Status: "Queued",
             "Pulled at": new Date().toISOString(),
+            ...(f.nameField && n.name ? { [f.nameField]: String(n.name).slice(0, 200) } : {}),
           },
         });
       });
@@ -1159,7 +1171,7 @@ async function queue(req: Request) {
       model: r.fields["Model ID"] ?? null,
       expression: r.fields["Expression ID"] ?? null,
       depiction: r.fields["Depiction ID"] ?? null,
-      produkt: r.fields["Produkt"] ?? "",
+      produkt: r.fields["Produkt"] ?? r.fields["Titel"] ?? "",
       colorway: r.fields["Colorway"] ?? "",
       batch: r.fields["Batch"] ?? "",
       // Thumbnail zuerst (schnell), volle Aufloesung fuer Zoom/Nachladen.
