@@ -544,7 +544,51 @@ async function sync(req: Request) {
   if ("error" in col) return col.error;
   const inCol = col.inCol!;
   mark(`walked: ${col.texts} texts, ${col.imgs} images, ${inCol.length} in column`);
-  if (!inCol.length) return json({ created: 0, remaining: 0, note: "Board-Bereich ist leer — nichts zu importieren." });
+  return await syncNodes(f, inCol, {
+    limit, gapParam, mark,
+    force: !!url.searchParams.get("force"),
+    urlsFor: async (wanted) => {
+      // BILD-URLS: primaer aus der Image-Fill-Map (1 billiger Call, gecacht).
+      // Nur Nodes ohne imageRef (z. B. gruppierte Vektoren) gehen noch ueber den
+      // teuren Render-Endpoint — das ist der Runrate-Fix.
+      const urls: Record<string, string> = {};
+      const refById = new Map<string, string | null>();
+      for (const n of inCol) refById.set(n.id, n.ref ?? null);
+      const fills = await imageFills(maxAge);
+      const needRender: string[] = [];
+      for (const id of wanted) {
+        const ref = refById.get(id) ?? null;
+        const u = ref ? fills[ref] : null;
+        if (u) urls[id] = u;
+        else needRender.push(id);
+      }
+      mark(`fills: ${Object.keys(urls).length}/${wanted.length} ohne Render geloest`);
+      for (let i = 0; i < needRender.length; i += 40) {
+        const ids = needRender.slice(i, i + 40).join(",");
+        const r = await figma(`images/${FIGMA_FILE}?ids=${encodeURIComponent(ids)}&format=jpg&scale=1`);
+        Object.assign(urls, r.images ?? {});
+        mark(`rendered ${Math.min(i + 40, needRender.length)}/${needRender.length} (Fallback)`);
+      }
+      return urls;
+    },
+  });
+}
+
+// Kern des Syncs, unabhaengig davon, WOHER Board-Knoten und Bild-URLs kommen:
+// sync() liefert sie ueber die Figma-REST-API (Token), boardsync() bekommt sie
+// von aussen (Figma-Anbindung von Claude, kein Token). Gruppierung, Dedupe,
+// Baseline, Asset-IDs und Push sind fuer beide Wege identisch.
+type SyncOpts = {
+  limit: number; gapParam: number; force: boolean;
+  mark: (s: string) => void;
+  urlsFor: (wanted: string[]) => Promise<Record<string, string>>;
+  hasUrl?: (n: N) => boolean;  // gesetzt => Knoten ohne Bild-URL werden NICHT angelegt (kommen beim naechsten Lauf wieder)
+  quiet?: boolean;             // kein Handy-Push
+  extra?: Record<string, unknown>; // zusaetzliche Felder fuer die Antwort
+};
+async function syncNodes(f: Fmt & { key: string }, inCol: N[], o: SyncOpts) {
+  const { limit, gapParam, mark } = o;
+  if (!inCol.length) return json({ created: 0, remaining: 0, note: "Board-Bereich ist leer — nichts zu importieren.", ...(o.extra ?? {}) });
 
   // 1. Wahl: Board-Struktur (benannte Sections/Frames/Groups) = Szene.
   // Fallback fuer lose Bilder: raeumliches Clustering.
@@ -593,7 +637,7 @@ async function sync(req: Request) {
   // nicht erkennen — ein Sync wuerde sie doppelt anlegen. Erst Reconcile
   // (GET /boardmap + POST /setnodes); bewusstes Ueberstimmen mit ?force=1.
   const ohneId = existing.filter((r) => !r.fields["Figma Node ID"]).length;
-  if (ohneId > 0 && !new URL(req.url).searchParams.get("force")) {
+  if (ohneId > 0 && !o.force) {
     return json({
       error: `${ohneId} ${f.label}-Assets ohne Figma Node ID — sync wuerde Duplikate anlegen. ` +
         `Erst Reconcile (GET /boardmap + POST /setnodes), oder bewusst ?force=1 setzen.`,
@@ -614,12 +658,14 @@ async function sync(req: Request) {
   const rows: any[] = [];
   const wanted: string[] = [];
   let remaining = 0;
+  let ohneBild = 0;
   groups.forEach((g, gi) => {
     const cl = g.label ?? `CL-${String(gi + 1).padStart(2, "0")}`;
     const boardY = Math.round(Math.min(...g.nodes.map((n) => n.y)));
     g.nodes.sort((a, b) => (Math.abs(a.y - b.y) > 20 ? a.y - b.y : a.x - b.x))
       .forEach((n, k) => {
         if (seen.has(n.id)) return;
+        if (o.hasUrl && !o.hasUrl(n)) { ohneBild++; return; }
         if (rows.length >= limit) { remaining++; return; }
         wanted.push(n.id);
         rows.push({
@@ -639,7 +685,7 @@ async function sync(req: Request) {
         });
       });
   });
-  if (!rows.length) return json({ created: 0, remaining, clusters: groups.length, note: "Nichts Neues." });
+  if (!rows.length) return json({ created: 0, remaining, clusters: groups.length, note: "Nichts Neues.", ...(ohneBild ? { ohneBild } : {}), ...(o.extra ?? {}) });
 
   // Rueckseiten der betroffenen Gruppen mitrendern (werden KEINE eigenen Assets).
   if (backsByGroup.size) {
@@ -648,27 +694,7 @@ async function sync(req: Request) {
     wanted.push(...backIds);
   }
 
-  // BILD-URLS: primaer aus der Image-Fill-Map (1 billiger Call, gecacht).
-  // Nur Nodes ohne imageRef (z. B. gruppierte Vektoren) gehen noch ueber den
-  // teuren Render-Endpoint — das ist der Runrate-Fix.
-  const urls: Record<string, string> = {};
-  const refById = new Map<string, string | null>();
-  for (const n of inCol) refById.set(n.id, n.ref ?? null);
-  const fills = await imageFills(maxAge);
-  const needRender: string[] = [];
-  for (const id of wanted) {
-    const ref = refById.get(id) ?? null;
-    const u = ref ? fills[ref] : null;
-    if (u) urls[id] = u;
-    else needRender.push(id);
-  }
-  mark(`fills: ${Object.keys(urls).length}/${wanted.length} ohne Render geloest`);
-  for (let i = 0; i < needRender.length; i += 40) {
-    const ids = needRender.slice(i, i + 40).join(",");
-    const r = await figma(`images/${FIGMA_FILE}?ids=${encodeURIComponent(ids)}&format=jpg&scale=1`);
-    Object.assign(urls, r.images ?? {});
-    mark(`rendered ${Math.min(i + 40, needRender.length)}/${needRender.length} (Fallback)`);
-  }
+  const urls = await o.urlsFor(wanted);
   const payload = rows.map((r) => {
     const u = urls[r.node];
     const backs = (backsByGroup.get(r.gi) ?? [])
@@ -685,15 +711,154 @@ async function sync(req: Request) {
   const made = await atCreate(f.base, f.assets, payload);
   mark(`airtable created: ${made.length}`);
   // Handy-Push an die Reviewer, sobald neue Assets in der Queue liegen.
-  if (made.length) await notify(`${f.label}: ${made.length} neu im Review`);
+  if (made.length && !o.quiet) await notify(`${f.label}: ${made.length} neu im Review`);
   return json({
     created: made.length,
     expected: payload.length,
     remaining,
+    ...(ohneBild ? { ohneBild } : {}),
+    ...(o.extra ?? {}),
+    ids: made.map((r: any) => r?.fields?.["Asset ID"]).filter(Boolean),
     clusters: groups.length,
     gap: Math.round(gap),
     batch,
     ...(made.length !== payload.length ? { warning: "Weniger Records als erwartet — Base pruefen." } : {}),
+  });
+}
+
+// ---------- Sync OHNE Figma-Token ----------
+// Figma-PATs laufen seit Juli 2025 nach spaetestens 90 Tagen ab, dazu kommen
+// die 429-Sperren pro Figma-User. Dieser Weg braucht beides nicht: Claude
+// liest das Board ueber die Figma-Anbindung (MCP) und reicht nur das Noetige
+// herein. Ablauf (Details + Plugin-Skripte im Skill creative-review-sync):
+//   1. GET  /boardspec            -> Bereichs-Ueberschriften je Format
+//   2. Plugin "scan"              -> Bild-Node-IDs je Format-Bereich
+//   3. POST /pending              -> welche davon sind neu (nicht importiert, nicht gebaselined)
+//   4. Plugin "prepare"           -> Geometrie der neuen Knoten + temporaere Sammel-Sections
+//   5. download_assets je Section -> Original-Bilder als kurzlebige URLs
+//   6. POST /boardsync?format=…   -> legt die Assets an (gleicher Kern wie /sync)
+//   7. Plugin "cleanup"           -> temporaere Sections wieder entfernen
+const MCP_ASSET = "https://www.figma.com/api/mcp/asset/";
+
+function boardspec() {
+  const formats: Record<string, { column: string[]; names: boolean }> = {};
+  for (const [k, f] of Object.entries(FORMATS)) {
+    if (f.figma === false) continue;
+    formats[k] = { column: f.column, names: !!f.nameField };
+  }
+  return json({ file: FIGMA_FILE, root: REVIEW_ROOT, minHeadingHeight: 500, rowTolerance: 2500, formats });
+}
+
+// Body: {formats: {statics: ["1:2","3:4"] | "1:2 3:4", ...}}
+async function pending(req: Request) {
+  const b = await req.json().catch(() => ({}));
+  const inF = (b?.formats ?? {}) as Record<string, unknown>;
+  const keys = Object.keys(inF);
+  if (!keys.length) return json({ error: "formats fehlt: {statics:[nodeId,…], …}" }, 400);
+  const base = await baselineIds();
+  const out: Record<string, string[]> = {};
+  const info: Record<string, unknown> = {};
+  await Promise.all(keys.map(async (k) => {
+    const f = FORMATS[k];
+    if (!f || f.figma === false) { info[k] = { error: "unbekanntes oder nicht board-basiertes format" }; return; }
+    const raw = inF[k];
+    const ids = (Array.isArray(raw) ? raw.map(String) : String(raw ?? "").split(/[\s,;]+/))
+      .map((x) => x.trim()).filter(Boolean);
+    const existing = await atAll(f.base, f.assets, "fields[]=Figma Node ID");
+    const seen = new Set(existing.map((r) => r.fields["Figma Node ID"]).filter(Boolean));
+    const ohneNodeId = existing.length - existing.filter((r) => r.fields["Figma Node ID"]).length;
+    let pend = ids.filter((id) => !seen.has(id) && !base.has(id));
+    // Postcards: Rueckseiten werden nie eigene Assets und waeren sonst ewig "neu".
+    // Die Front/Back-Paarung braucht ausserdem die ganze Gruppe -> nur melden,
+    // wenn wirklich eine noch nicht importierte Vorderseite dabei sein kann,
+    // dann aber den ganzen Bereich (boardsync dedupliziert selbst).
+    if (k === "postcards" && pend.length) pend = ids;
+    out[k] = pend;
+    info[k] = {
+      board: ids.length,
+      importiert: ids.filter((id) => seen.has(id)).length,
+      baseline: ids.filter((id) => !seen.has(id) && base.has(id)).length,
+      neu: pend.length,
+      ...(ohneNodeId ? { ohneNodeId } : {}),
+    };
+  }));
+  return json({ pending: out, info });
+}
+
+// Body: {sections:["Name [id]",…], nodes:[[id,x,y,w,h,sectionIdx|null,ref,name?],…],
+//        urls:{ref: "<asset-uuid>" | "https://www.figma.com/api/mcp/asset/<uuid>"}}
+// ref = beliebiger Schluessel, der Knoten und Bild verbindet (Praefix des imageHash).
+// ?limit (Default 200), ?quiet=1 (kein Push), ?force=1 (Dupe-Guard ueberstimmen), ?gap
+async function boardsync(req: Request) {
+  const t0 = Date.now();
+  const mark = (s: string) => console.log(`[boardsync] ${s} +${Date.now() - t0}ms`);
+  const f = fmtOf(req);
+  if (!f) return json({ error: "unbekanntes format" }, 400);
+  const guard = requireFigma(f); if (guard) return guard;
+  const url = new URL(req.url);
+  const b = await req.json().catch(() => ({}));
+  const sections: string[] = Array.isArray(b?.sections) ? b.sections.map(String) : [];
+  const rawNodes: unknown[] = Array.isArray(b?.nodes) ? b.nodes : [];
+  if (!rawNodes.length) return json({ error: "nodes fehlt: [[id,x,y,w,h,sectionIdx|null,ref,name?],…]" }, 400);
+  const inCol: N[] = [];
+  for (const r of rawNodes) {
+    const [id, x, y, w, h, sIdx, ref, name] = (Array.isArray(r) ? r : []) as any[];
+    if (!id || ![x, y, w, h].every((v) => Number.isFinite(Number(v)))) {
+      return json({ error: `ungueltige Node-Zeile: ${JSON.stringify(r).slice(0, 160)}` }, 400);
+    }
+    const sec = sIdx === null || sIdx === undefined || sIdx === "" ? null : (sections[Number(sIdx)] ?? null);
+    inCol.push({
+      id: String(id), x: Number(x), y: Number(y), w: Number(w), h: Number(h),
+      name: String(name ?? ""), section: sec, ref: ref ? String(ref) : null,
+    });
+  }
+  // Nur Asset-URLs der Figma-Anbindung zulassen (kein beliebiger Fetch-Proxy).
+  const urlByRef: Record<string, string> = {};
+  const abgelehnt: string[] = [];
+  for (const [ref, v] of Object.entries((b?.urls ?? {}) as Record<string, unknown>)) {
+    const raw = String(v ?? "").trim();
+    const m = raw.match(/^(?:https:\/\/www\.figma\.com\/api\/mcp\/asset\/)?([0-9a-fA-F-]{36})(?:\.[a-z0-9]+)?$/);
+    if (m) urlByRef[ref] = MCP_ASSET + m[1];
+    else abgelehnt.push(ref);
+  }
+  // Jede URL kurz pruefen: Tippfehler in einer UUID wuerden sonst ein Asset ohne
+  // Vorschaubild erzeugen (Airtable verwirft fehlgeschlagene Attachments stumm).
+  const ok = new Set<string>();
+  const refs = Object.keys(urlByRef);
+  for (let i = 0; i < refs.length; i += 8) {
+    await Promise.all(refs.slice(i, i + 8).map(async (ref) => {
+      try {
+        const r = await fetch(urlByRef[ref], { headers: { Range: "bytes=0-0" } });
+        const ct = r.headers.get("content-type") ?? "";
+        if (r.ok && ct.startsWith("image/")) ok.add(ref);
+        await r.body?.cancel();
+      } catch (_e) { /* zaehlt als nicht erreichbar */ }
+    }));
+  }
+  const kaputt = refs.filter((ref) => !ok.has(ref));
+  mark(`${inCol.length} nodes, urls ok ${ok.size}/${refs.length}`);
+  const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get("limit") ?? "200", 10) || 200));
+  const gapParam = parseInt(url.searchParams.get("gap") ?? "", 10);
+  return await syncNodes(f, inCol, {
+    limit, gapParam, mark,
+    force: !!url.searchParams.get("force"),
+    quiet: !!url.searchParams.get("quiet"),
+    hasUrl: (n) => !!n.ref && ok.has(n.ref),
+    urlsFor: async (wanted) => {
+      const byId = new Map(inCol.map((n) => [n.id, n.ref ?? null] as const));
+      const urls: Record<string, string> = {};
+      for (const id of wanted) {
+        const ref = byId.get(id);
+        if (ref && ok.has(ref)) urls[id] = urlByRef[ref];
+      }
+      return urls;
+    },
+    extra: {
+      weg: "boardsync",
+      urlsOk: ok.size,
+      ...(kaputt.length ? { urlsNichtErreichbar: kaputt } : {}),
+      ...(abgelehnt.length ? { urlsAbgelehnt: abgelehnt } : {}),
+    },
   });
 }
 
@@ -2025,6 +2190,9 @@ Deno.serve(async (req) => {
     }
     if (route === "sync" && req.method === "POST") return await sync(req);
     if (route === "syncall" && req.method === "POST") return await syncAll(req);
+    if (route === "boardspec") return boardspec();
+    if (route === "pending" && req.method === "POST") return await pending(req);
+    if (route === "boardsync" && req.method === "POST") return await boardsync(req);
     if (route === "imported") return await imported(req);
     if (route === "boardmap") return await boardmap(req);
     if (route === "setnodes" && req.method === "POST") return await setNodes(req);

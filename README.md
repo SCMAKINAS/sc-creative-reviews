@@ -76,6 +76,10 @@ Jeder Reviewer hat eine eigene Queue (`/queue?reviewer=Name`) — alle bewerten 
 | Route | Zweck |
 |---|---|
 | `POST /sync?limit=N&format=F` | Board-Bereich ziehen, neue Bilder als Assets anlegen (Dedupe über Figma Node ID). Benannte Sections/Frames/Groups = Szenen-Cluster; lose Bilder werden räumlich geclustert. |
+| `GET /boardspec` | Tokenfreier Sync, Schritt 1: Überschriften-Kandidaten je Board-Format (und ob Node-Namen gebraucht werden). |
+| `POST /pending` | Tokenfreier Sync, Schritt 3: Body `{formats:{<format>:[nodeId,…]}}` → welche Board-Knoten sind neu (nicht importiert, nicht gebaselined). |
+| `POST /boardsync?format=F` | Tokenfreier Sync, Schritt 6: Body `{sections,nodes,urls}` aus der Figma-Anbindung von Claude. Gleicher Kern wie `/sync` (Gruppierung, Dedupe, Asset-IDs, Push), prüft jede Bild-URL. `?quiet=1`, `?limit`, `?force=1`. |
+| `GET /counts` | Offene Assets (Status „Queued") je Format, für die Reiterleiste der App. |
 | `GET /queue?reviewer=Name&format=F` | Offene Assets für diese Person |
 | `POST /review?format=F` | Ein Review speichern |
 | `POST /unreview?format=F` | Review zurücknehmen (App: UNDO) |
@@ -108,6 +112,8 @@ Alle Aufrufe mit Header `x-review-key: <REVIEW_KEY>`.
 **Backend ändern:** Funktion in Supabase deployen (Dashboard oder via Claude). Danach die Kopie `creative-review-function.ts` hier im Repo aktualisieren, damit Repo = Realität.
 
 **Review-Key rotieren:** In Supabase → Edge Functions → Secrets → `REVIEW_KEY` neu setzen. Nur ASCII-Zeichen (Umlaute funktionieren in HTTP-Headern nicht). Danach allen Reviewern die neue URL mit `?key=` schicken.
+
+**Sync ohne Figma-Token (Standard seit 2026-12-04):** Figma-Tokens laufen seit Juli 2025 nach spätestens 90 Tagen ab. Der Skill `/creative-review-sync` liest das Board deshalb über die Figma-Anbindung (MCP) von Claude: `GET /boardspec` → Board scannen → `POST /pending` → neue Knoten aufbereiten → Original-Bilder per `download_assets` → `POST /boardsync`. Ablauf und Plugin-Skripte stehen im Skill. Der Token-Weg (`/sync`) bleibt als Ausweich für sehr große Pakete.
 
 **Figma-Token rotieren:** Liegt in der Supabase-Tabelle `app_config` (Key `figma_token`) und hat Vorrang vor den Secrets `FIGMA_TOKEN_II`/`FIGMA_TOKEN`. Rotation per SQL: `update app_config set value='figd_…', updated_at=now() where key='figma_token';` — kein Redeploy nötig (Token-Cache hat 5 Min TTL).
 
