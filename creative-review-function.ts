@@ -33,6 +33,9 @@
 //   GET  /rollup   Trefferquoten pro Entitaet + bestaetigte Kritik-Flags
 //   POST /notify   ntfy-Push "X <Format> offen zur Review" fuer JEDES Format {message?}
 //                  (Topic app_config.ntfy_topic_<format>, Fallback ntfy_topic; leere Queue = kein Push)
+//                  Antwort: notified = ntfy hat WIRKLICH angenommen, push = {ok,status,attempts,topicKey,error?}
+//                  ?dry=1   nichts senden, nur Queue-Zahl, Text und benutzten Topic-SCHLUESSEL melden
+//                  ?probe=1 real an "<topic>-probe" senden (kein Abonnent bekommt etwas)
 //   GET  /videocats        3-stufige Video-Kategorien (Directory->Content-Art->Format)
 //                          mit Parent-IDs inline, fuer die Upload-Seite
 //   POST /videocats        neue Content-Art oder neues Format anlegen (Selbstbedienung,
@@ -297,32 +300,75 @@ async function baselineIds(): Promise<Set<string>> {
 // unterscheiden die Quelle). JSON-Publish, weil Umlaute nicht in HTTP-Header
 // duerfen. Ein Notification-Fehler darf den Flow NIE brechen. Kein Review-Key
 // im Link — das Topic ist geheim, aber unauthentifiziert!
-async function notify(message: string, opts: { title?: string; click?: string; tags?: string[]; topicKey?: string } = {}) {
-  try {
-    // Eigene Topics pro App moeglich (z.B. ntfy_topic_artworks — Vuven bekommt
-    // NUR Artwork-Pings). Fehlt der spezifische Key, Fallback aufs Haupt-Topic.
-    const key = opts.topicKey ?? "ntfy_topic";
-    let rows = await pg(`app_config?key=eq.${key}&select=value`);
-    let topic = rows?.[0]?.value;
-    if (!topic && key !== "ntfy_topic") {
-      rows = await pg("app_config?key=eq.ntfy_topic&select=value");
-      topic = rows?.[0]?.value;
-    }
-    if (!topic) return;
-    await fetch("https://ntfy.sh", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        topic,
-        title: opts.title ?? "Creative Review",
-        message,
-        click: opts.click ?? "https://scmakinas.github.io/sc-creative-reviews/",
-        tags: opts.tags ?? ["framed_picture"],
-      }),
-    });
-  } catch (e) {
-    console.log(`[notify] ${String(e)}`);
+//
+// Rueckgabe seit 08.12.2026: ob ntfy die Nachricht WIRKLICH angenommen hat.
+// Vorher wurde die Antwort nie geprueft, /notify meldete immer notified:true,
+// auch wenn nichts ankam. topicKey ist der NAME des benutzten app_config-
+// Schluessels, nie der Topic-Wert (der ist geheim).
+type PushResult = { ok: boolean; status?: number; attempts: number; topicKey?: string; error?: string };
+type PushOpts = { title?: string; click?: string; tags?: string[]; topicKey?: string; probe?: boolean };
+
+// Eigene Topics pro App moeglich (z.B. ntfy_topic_artworks — Vuven bekommt
+// NUR Artwork-Pings). Fehlt der spezifische Key, Fallback aufs Haupt-Topic.
+async function pushTopic(topicKey?: string): Promise<{ topic: string | null; used: string }> {
+  const key = topicKey ?? "ntfy_topic";
+  let rows = await pg(`app_config?key=eq.${key}&select=value`);
+  let topic = rows?.[0]?.value;
+  let used = key;
+  if (!topic && key !== "ntfy_topic") {
+    rows = await pg("app_config?key=eq.ntfy_topic&select=value");
+    topic = rows?.[0]?.value;
+    used = "ntfy_topic";
   }
+  return { topic: topic ? String(topic) : null, used };
+}
+
+async function notify(message: string, opts: PushOpts = {}): Promise<PushResult> {
+  const res: PushResult = { ok: false, attempts: 0 };
+  try {
+    const { topic, used } = await pushTopic(opts.topicKey);
+    res.topicKey = used;
+    if (!topic) {
+      res.error = "kein Topic konfiguriert";
+      console.log(`[notify] ${res.error} (${used})`);
+      return res;
+    }
+    const body = JSON.stringify({
+      // probe: eigenes Topic ohne Abonnenten — prueft den Weg zu ntfy, ohne zu pingen.
+      topic: opts.probe ? `${topic}-probe` : topic,
+      title: opts.title ?? "Creative Review",
+      message,
+      click: opts.click ?? "https://scmakinas.github.io/sc-creative-reviews/",
+      tags: opts.tags ?? ["framed_picture"],
+    });
+    // Ein zweiter Versuch nur, wenn er helfen kann: Rate-Limit, Serverfehler, Netz.
+    for (let i = 1; i <= 2; i++) {
+      res.attempts = i;
+      let retry = false;
+      try {
+        const r = await fetch("https://ntfy.sh", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        });
+        res.status = r.status;
+        const txt = await r.text().catch(() => "");
+        if (r.ok) { res.ok = true; delete res.error; return res; }
+        res.error = txt.slice(0, 200) || `HTTP ${r.status}`;
+        retry = r.status === 429 || r.status >= 500;
+      } catch (e) {
+        res.error = String(e).slice(0, 200);
+        retry = true;
+      }
+      if (!retry || i === 2) break;
+      await new Promise((ok) => setTimeout(ok, 1500));
+    }
+    console.log(`[notify] fehlgeschlagen (${used}, ${res.attempts} Versuch(e)): ${res.status ?? "-"} ${res.error ?? ""}`);
+  } catch (e) {
+    res.error = String(e).slice(0, 200);
+    console.log(`[notify] ${res.error}`);
+  }
+  return res;
 }
 
 // ---------- Figma-Cache (Postgres) ----------
@@ -711,10 +757,11 @@ async function syncNodes(f: Fmt & { key: string }, inCol: N[], o: SyncOpts) {
   const made = await atCreate(f.base, f.assets, payload);
   mark(`airtable created: ${made.length}`);
   // Handy-Push an die Reviewer, sobald neue Assets in der Queue liegen.
-  if (made.length && !o.quiet) await notify(`${f.label}: ${made.length} neu im Review`);
+  const push = made.length && !o.quiet ? await notify(`${f.label}: ${made.length} neu im Review`) : null;
   return json({
     created: made.length,
     expected: payload.length,
+    ...(push ? { push } : {}),
     remaining,
     ...(ohneBild ? { ohneBild } : {}),
     ...(o.extra ?? {}),
@@ -938,8 +985,8 @@ async function ingest(req: Request) {
   }
   if (!rows.length) return json({ created: 0, skipped: items.length, note: "Alles bereits vorhanden." });
   const made = await atCreate(f.base, f.assets, rows);
-  if (made.length) await notify(`${f.label}: ${made.length} neu im Review`);
-  return json({ created: made.length, skipped: items.length - rows.length, batch });
+  const push = made.length ? await notify(`${f.label}: ${made.length} neu im Review`) : null;
+  return json({ created: made.length, skipped: items.length - rows.length, batch, ...(push ? { push } : {}) });
 }
 
 // Diagnose OHNE Figma: was liegt in Airtable, was fehlt gegenueber dem
@@ -1057,8 +1104,8 @@ async function ingestB64(req: Request) {
     } catch (e) { out.push({ error: String(e).slice(0, 300) }); }
   }
   const created = out.filter((o) => o.created).length;
-  if (created && !quiet) await notify(`${f.label}: ${created} neu im Review`);
-  return json({ created, results: out, batch });
+  const push = created && !quiet ? await notify(`${f.label}: ${created} neu im Review`) : null;
+  return json({ created, results: out, batch, ...(push ? { push } : {}) });
 }
 
 // Reconcile-Hilfen: /boardmap liefert die Bild-Nodes einer Board-Spalte samt
@@ -2030,13 +2077,16 @@ async function skNotifyQueue(req: Request) {
   if (!open) return json({ notified: false, queue: { Vuven: qV, Max: qM }, note: "Queue leer — kein Push." });
   const msg = String(b?.message ?? "").trim() ||
     `${open} Artwork${open === 1 ? "" : "s"} offen im Ranking (Vuven ${qV} · Max ${qM})`;
-  await notify(msg, {
+  const push = await notify(msg, {
     title: "Artwork Review",
     click: "https://scmakinas.github.io/sc-creative-reviews/artworks/",
     tags: ["art"],
     topicKey: "ntfy_topic_artworks",
   });
-  return json({ notified: true, queue: { Vuven: qV, Max: qM } });
+  return json({
+    notified: push.ok, queue: { Vuven: qV, Max: qM }, push,
+    ...(push.ok ? {} : { note: "ntfy hat den Push NICHT angenommen — siehe push." }),
+  });
 }
 
 // Konflikt-Erinnerung. Getrennt von /notify, damit der Import-Push fuer neue
@@ -2062,13 +2112,16 @@ async function skRemind(req: Request) {
     return json({ ...payload, note: "Keine offenen Konflikte — kein Push." });
   }
   if (dry) return json({ ...payload, note: "dry=1 — kein Push." });
-  await notify(message, {
+  const push = await notify(message, {
     title: "Artwork Review · Konflikte",
     click: SK_CONFLICTS_URL,
     tags: ["warning", "art"],
     topicKey: "ntfy_topic_artworks",
   });
-  return json({ ...payload, notified: true });
+  return json({
+    ...payload, notified: push.ok, push,
+    ...(push.ok ? {} : { note: "ntfy hat den Push NICHT angenommen — siehe push." }),
+  });
 }
 
 // Programmatischer Regel-Vorschlag (z.B. aus anderen Claude-Sessions /
@@ -2089,23 +2142,42 @@ async function skAddRuleRoute(req: Request) {
 // zaehlt die offenen (Status=Queued) Assets des Formats und pusht sie aufs Topic
 // app_config.ntfy_topic_<format> (Fallback ntfy_topic). Leere Queue = kein Push.
 // Optionaler Body {message} ueberschreibt den Text.
+// notified = ntfy hat angenommen (nicht mehr: "wir haben es versucht").
+// ?dry=1 sendet nichts und meldet nur, welcher Topic-Schluessel benutzt wuerde.
+// ?probe=1 sendet real an "<topic>-probe" — Zustelltest ohne Ping an Abonnenten.
 async function notifyQueue(req: Request) {
   const f = fmtOf(req);
   if (!f) return json({ error: "unbekanntes format" }, 400);
+  const url = new URL(req.url);
   const b = await req.json().catch(() => ({}));
+  const dry = url.searchParams.get("dry") === "1" || b?.dry === true;
+  const probe = url.searchParams.get("probe") === "1" || b?.probe === true;
   const open = await atAll(
     f.base, f.assets,
     "filterByFormula=" + encodeURIComponent(`{Status}="Queued"`) + "&fields[]=Asset%20ID",
   );
   if (!open.length) return json({ notified: false, queue: 0, note: "Queue leer — kein Push." });
   const msg = String(b?.message ?? "").trim() || `${open.length} ${f.label} offen zur Review`;
-  await notify(msg, {
+  const topicKey = `ntfy_topic_${f.key}`;
+  if (dry) {
+    const t = await pushTopic(topicKey).catch(() => null);
+    return json({
+      notified: false, dry: true, queue: open.length, format: f.key, message: msg,
+      topicKey: t?.used ?? null, topicGesetzt: !!t?.topic, note: "dry=1 — kein Push.",
+    });
+  }
+  const push = await notify(msg, {
     title: `Creative Review · ${f.label}`,
     click: "https://scmakinas.github.io/sc-creative-reviews/",
     tags: ["framed_picture"],
-    topicKey: `ntfy_topic_${f.key}`,
+    topicKey,
+    probe,
   });
-  return json({ notified: true, queue: open.length, format: f.key });
+  return json({
+    notified: push.ok && !probe, queue: open.length, format: f.key, push,
+    ...(probe ? { probe: true, note: "probe=1 — ging an das Probe-Topic, kein Abonnent wurde gepingt." } : {}),
+    ...(!push.ok ? { note: "ntfy hat den Push NICHT angenommen — siehe push." } : {}),
+  });
 }
 
 // Offene Assets je Format (Status=Queued = wartet auf die Decision). Die App
