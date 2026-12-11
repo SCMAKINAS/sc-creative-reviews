@@ -86,7 +86,7 @@ Jeder Reviewer hat eine eigene Queue (`/queue?reviewer=Name`) — alle bewerten 
 | `GET /vocab` / `POST /vocab` | Vokabular lesen / neuen Eintrag anlegen (model/expression/depiction) |
 | `POST /assign` | Model/Expression/Depiction pro Cluster auf alle Assets erben |
 | `GET /rules` | Creative-Regeln (Fest + Vorschlag) |
-| `GET /failtags?format=F` | Alle bekannten Fail-Tag-Optionen pro Achse (geteilte Freitext-Tags) |
+| `GET /failtags?format=F` | Alle bekannten Fail-Tag-Optionen pro Achse (geteilte Freitext-Tags). Feld `ranked`: dieselben Tags sortiert, zuerst die in den letzten 50 Ablehnungen der Decision am häufigsten gewählten. Die App zeigt je Achse nur die ersten 5 als Chips, der Rest erscheint als Vorschlag beim Tippen. |
 | `POST /baseline?format=F` | Aktuellen Board-Stand einfrieren (Sync überspringt ihn) |
 | `GET /rollup` | Trefferquoten pro Entität + bestätigte Kritik-Flags |
 | `GET /layout` · `GET /probe` · `GET /render` | Diagnose |

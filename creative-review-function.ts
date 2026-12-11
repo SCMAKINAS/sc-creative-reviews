@@ -28,7 +28,7 @@
 //   POST /review   ein Einzelbild-Review
 //   POST /unreview Review zuruecknehmen {reviewId, recordId?}
 //   GET  /rules    Creative-Regeln (Fest + Vorschlag)
-//   GET  /failtags alle bekannten Fail-Tag-Optionen pro Achse
+//   GET  /failtags alle bekannten Fail-Tag-Optionen pro Achse (+ ranked: zuletzt am haeufigsten gewaehlt zuerst)
 //   POST /baseline aktuellen Board-Stand einfrieren (wird vom Sync uebersprungen)
 //   GET  /rollup   Trefferquoten pro Entitaet + bestaetigte Kritik-Flags
 //   POST /notify   ntfy-Push "X <Format> offen zur Review" fuer JEDES Format {message?}
@@ -1522,9 +1522,52 @@ async function review(req: Request) {
 // ---------- Fail-Tags ----------
 // Liefert alle bekannten Fail-Tag-Optionen pro Achse, damit selbst angelegte
 // Tags (z. B. "Koerperhaltung") auf allen Geraeten als Chips erscheinen.
+// "ranked" sortiert sie fuer die App: die App zeigt je Achse nur die ersten paar.
+const RANK_WINDOW = 50;
+// Rangliste je Achse aus den Ablehnungen der Decision: zuerst die Tags, die in den
+// letzten RANK_WINDOW Ablehnungen am haeufigsten gewaehlt wurden (Gleichstand: der
+// zuletzt benutzte), danach aeltere Nutzung (zuletzt benutzt zuerst).
+function rankTags(revs: any[], axes: Record<string, string>, win = RANK_WINDOW): Record<string, string[]> {
+  const when = (r: any) => String(r.fields?.["Reviewed at"] ?? r.createdTime ?? "");
+  const sorted = [...revs].sort((a, b) => when(b).localeCompare(when(a)));
+  const out: Record<string, string[]> = {};
+  for (const [axis, fname] of Object.entries(axes)) {
+    const stat = new Map<string, { recent: number; first: number }>();
+    sorted.forEach((r, i) => {
+      for (const t of r.fields?.[fname] ?? []) {
+        const s = stat.get(t) ?? { recent: 0, first: i };
+        if (i < win) s.recent++;
+        stat.set(t, s);
+      }
+    });
+    out[axis] = [...stat.entries()]
+      .sort((a, b) => b[1].recent - a[1].recent || a[1].first - b[1].first)
+      .map(([t]) => t);
+  }
+  return out;
+}
+async function tagRanking(f: Fmt): Promise<Record<string, string[]>> {
+  const q = new URLSearchParams();
+  for (const x of [...Object.values(f.axes), "Reviewed at"]) q.append("fields[]", x);
+  q.set("filterByFormula", "AND({Rolle}='Decision',{Gesamt}='Abweichung')");
+  return rankTags(await atAll(f.base, f.reviews, q.toString()), f.axes);
+}
+// Haengt die Rangliste an: benutzte Tags zuerst, dann die uebrigen Optionen.
+// Schlaegt die Rangliste fehl, bleibt die Antwort wie bisher (ohne "ranked").
+async function withRanking(f: Fmt, body: { source: string; tags: Record<string, string[]> }, rankP: Promise<Record<string, string[]> | null>) {
+  const used = await rankP;
+  if (!used) return json(body);
+  const ranked: Record<string, string[]> = {};
+  for (const axis of Object.keys(f.axes)) {
+    const u = used[axis] ?? [];
+    ranked[axis] = [...u, ...(body.tags[axis] ?? []).filter((t) => !u.includes(t))];
+  }
+  return json({ ...body, ranked });
+}
 async function failtags(req: Request) {
   const f = fmtOf(req);
   if (!f) return json({ error: "unbekanntes format" }, 400);
+  const rankP = tagRanking(f).catch((e) => { console.log(`[failtags] Rangliste fehlgeschlagen: ${String(e)}`); return null; });
   try {
     const r = await fetch(`https://api.airtable.com/v0/meta/bases/${f.base}/tables`, {
       headers: { Authorization: `Bearer ${AIRTABLE_PAT}` },
@@ -1537,7 +1580,7 @@ async function failtags(req: Request) {
         const fld = tbl?.fields?.find((x: any) => x.name === fname);
         out[axis] = (fld?.options?.choices ?? []).map((c: any) => c.name);
       }
-      return json({ source: "meta", tags: out });
+      return await withRanking(f, { source: "meta", tags: out }, rankP);
     }
   } catch (_e) { /* Fallback unten */ }
   const failFields = Object.values(f.axes);
@@ -1549,7 +1592,7 @@ async function failtags(req: Request) {
       for (const t of r.fields[fname] ?? []) if (!out[axis].includes(t)) out[axis].push(t);
     }
   }
-  return json({ source: "reviews", tags: out });
+  return await withRanking(f, { source: "reviews", tags: out }, rankP);
 }
 
 // ---------- Baseline ----------
