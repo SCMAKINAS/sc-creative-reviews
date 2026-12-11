@@ -83,8 +83,9 @@ h4{font-family:'Oswald','Arial Narrow',sans-serif;font-size:13px;letter-spacing:
 .axsel{display:flex;gap:5px;margin-bottom:12px}
 .axsel button{flex:1;background:#181818;border:1px solid #363636;color:var(--bone2);border-radius:8px;padding:9px 4px;font-size:9.5px;font-weight:700;cursor:pointer}
 .axsel button.on{background:var(--blood);border-color:var(--blood);color:#fff}
-.chips{display:flex;flex-wrap:wrap;gap:5px}
-.chips button{background:#181818;border:1px solid #363636;color:var(--bone2);border-radius:14px;padding:5px 9px;font-size:10px;cursor:pointer;text-align:left}
+.chips{display:flex;flex-wrap:wrap;gap:7px}
+.chips button{background:#181818;border:1px solid #363636;color:var(--bone2);border-radius:18px;padding:10px 14px;font-size:13px;line-height:1.25;cursor:pointer;text-align:left}
+.chipnote{font-size:9.5px;color:var(--bone2);opacity:.75;margin-top:8px}
 .chips button.on{background:var(--blood);border-color:var(--blood);color:#fff;font-weight:500}
 .newin{display:flex;gap:5px;margin-top:8px}
 .newin input{flex:1;background:#161616;border:1px solid var(--line);color:var(--bone);border-radius:7px;padding:7px 9px;font-size:11px}
@@ -199,7 +200,7 @@ var FMT={
   Umsetzung:['Schnitt/Pacing off','Ton schlecht','Auflösung/Qualität schlecht','AI-Artefakte','Format falsch (Crop/Ratio)','Zu lang — zieht sich']}}};
 function cfg(){return FMT[st.format]||FMT.statics}
 
-var SERVER_TAGS={};
+var SERVER_TAGS={},SERVER_RANK={},USED={},MAX_TAGS=5;
 var st={reviewer:localStorage.getItem('scr-reviewer')||'Max',role:'Decision',
  format:(localStorage.getItem('scr-format')in FMT)?localStorage.getItem('scr-format'):'statics',
  queue:[],idx:0,total:0,session:'',t0:0,pend:null,busy:false,hist:[],fs:false,
@@ -243,7 +244,7 @@ function openN(f){return st.counts&&typeof st.counts[f]==='number'?st.counts[f]:
 function pickFmt(f){
  st.autoPick=false;fmtmenuToggle(false);
  if(st.format===f){fmtsw();return}
- st.format=f;localStorage.setItem('scr-format',f);SERVER_TAGS={};fmtsw();load()}
+ st.format=f;localStorage.setItem('scr-format',f);SERVER_TAGS={};SERVER_RANK={};fmtsw();load()}
 function fmtsw(){
  var btns=document.querySelectorAll('#fmtsw button');
  btns.forEach(function(b){var f=b.dataset.f,n=openN(f);
@@ -269,7 +270,7 @@ function refreshCounts(){
   // direkt in den ersten Reiter mit offenen Assets springen.
   var jump=st.autoPick&&st.role==='Decision'&&openN(st.format)===0?ORDER.filter(function(k){return openN(k)>0})[0]:null;
   st.autoPick=false;
-  if(jump){st.format=jump;localStorage.setItem('scr-format',jump);SERVER_TAGS={};fmtsw();load()}
+  if(jump){st.format=jump;localStorage.setItem('scr-format',jump);SERVER_TAGS={};SERVER_RANK={};fmtsw();load()}
   else fmtsw()}).catch(function(){st.autoPick=false})}
 // Die Decision arbeitet ihre Queue ab: Zaehler des offenen Reiters live mitfuehren.
 function syncCount(){
@@ -293,7 +294,8 @@ function pill(){
 function load(){
  bar(0,cfg().label,'');KEYS.textContent='';
  refreshCounts();
- api('/failtags?format='+st.format).then(function(d){SERVER_TAGS=d.tags||{}}).catch(function(){});
+ (function(f){api('/failtags?format='+f).then(function(d){if(f!==st.format)return;
+  SERVER_TAGS=d.tags||{};SERVER_RANK=d.ranked||{}}).catch(function(){})})(st.format);
  V.innerHTML='<div class="loadbox">LADE '+esc(cfg().label)+'-QUEUE FÜR '+esc(st.reviewer.toUpperCase())+' …</div>';
  api('/queue?reviewer='+encodeURIComponent(st.reviewer)+'&format='+st.format).then(function(d){
   st.queue=d.assets.filter(function(a){return a.image});
@@ -480,22 +482,36 @@ function rulesSheet(){
 function customTags(ax){try{return JSON.parse(localStorage.getItem('scr-tags-'+st.format+'-'+ax)||'[]')}catch(e){return[]}}
 function rememberTag(ax,t){var c=customTags(ax);
  if(c.indexOf(t)<0&&(cfg().fail[ax]||[]).indexOf(t)<0){c.push(t);localStorage.setItem('scr-tags-'+st.format+'-'+ax,JSON.stringify(c))}}
+// Tag-Auswahl: je Achse hoechstens MAX_TAGS Chips. Reihenfolge: in dieser Sitzung
+// gewaehlte Tags, dann die Server-Rangliste (zuletzt am haeufigsten gewaehlt), dann
+// die Standard-Tags. Alles dahinter bleibt versteckt und erscheint nur als Vorschlag
+// beim Tippen im Feld fuer eigene Gruende.
+function tagOrder(ax){
+ var u=USED[st.format+'|'+ax]||{},all=[];
+ Object.keys(u).sort(function(a,b){return u[b].n-u[a].n||u[b].t-u[a].t})
+  .concat(SERVER_RANK[ax]||[]).concat(cfg().fail[ax]||[]).concat(SERVER_TAGS[ax]||[]).concat(customTags(ax))
+  .forEach(function(t){if(t&&all.indexOf(t)<0)all.push(t)});
+ return all}
+function countTags(ax,tags){var k=st.format+'|'+ax,u=USED[k]||(USED[k]={});
+ (tags||[]).forEach(function(t){var e=u[t]||(u[t]={n:0,t:0});e.n++;e.t=Date.now()})}
 function sheet(){
  var stage=$('stage'),s=document.createElement('div');s.className='sheet';
  s.innerHTML='<h4>WAS IST OFF?</h4><div class="hint">Die Achse bestimmt, wohin das Learning fließt: Ausdruck ins Vokabular, Model in die Kartei, Darstellung als Prompt-Fix an Flo. Fehlt ein Grund? Unten als neuen Tag anlegen.</div>'+
   '<div class="axsel">'+cfg().axes.map(function(x){
    return '<button data-a="'+x+'"'+(x===st.pend.ax?' class="on"':'')+'>'+(x==='Produktdarstellung'?'DARSTELLUNG':x.toUpperCase())+'</button>'}).join('')+'</div>'+
-  '<div class="chips" id="fc"></div>'+
-  '<div class="newin"><input id="nt" placeholder="Eigener Grund als neuer Tag …"><button id="na">ANLEGEN</button></div>'+
+  '<div class="chips" id="fc"></div><div class="chipnote" id="fn"></div>'+
+  '<div class="newin"><input id="nt" list="ntl" placeholder="Anderer Grund als eigener Tag …"><datalist id="ntl"></datalist><button id="na">HINZUFÜGEN</button></div>'+
   '<div class="cmt"><input id="cm" placeholder="Optionales Feedback (1 Satz)" value="'+esc(st.pend.cm||'')+'"></div>'+
   '<div class="row"><button id="ca">Abbrechen</button><button id="sv" class="save" disabled>REJECT SPEICHERN</button></div>';
  stage.appendChild(s);
  var fc=s.querySelector('#fc'),sv=s.querySelector('#sv');
  function chips(){
-  var all=[];
-  (cfg().fail[st.pend.ax]||[]).concat(SERVER_TAGS[st.pend.ax]||[]).concat(customTags(st.pend.ax))
-   .forEach(function(t){if(t&&all.indexOf(t)<0)all.push(t)});
-  fc.innerHTML=all.map(function(t){
+  var all=tagOrder(st.pend.ax),top=all.slice(0,MAX_TAGS);
+  st.pend.tags.forEach(function(t){if(top.indexOf(t)<0)top.push(t)});
+  var rest=all.filter(function(t){return top.indexOf(t)<0});
+  s.querySelector('#ntl').innerHTML=rest.map(function(t){return '<option value="'+esc(t)+'">'}).join('');
+  s.querySelector('#fn').textContent=rest.length?'+ '+rest.length+' weitere Gründe: unten tippen, sie erscheinen als Vorschlag.':'';
+  fc.innerHTML=top.map(function(t){
    return '<button data-t="'+esc(t)+'"'+(st.pend.tags.indexOf(t)>=0?' class="on"':'')+'>'+esc(t)+'</button>'}).join('');
   fc.querySelectorAll('button').forEach(function(b){b.onclick=function(){
    var t=b.dataset.t,k=st.pend.tags.indexOf(t);
@@ -507,6 +523,8 @@ function sheet(){
   b.classList.add('on');st.pend.ax=b.dataset.a;st.pend.tags=[];sv.disabled=true;chips()}});
  s.querySelector('#na').onclick=function(){
   var v=s.querySelector('#nt').value.trim();if(!v)return;
+  var known=tagOrder(st.pend.ax),lv=v.toLowerCase();
+  for(var i=0;i<known.length;i++)if(known[i].toLowerCase()===lv){v=known[i];break}
   rememberTag(st.pend.ax,v);
   if(st.pend.tags.indexOf(v)<0)st.pend.tags.push(v);
   s.querySelector('#nt').value='';sv.disabled=false;chips()};
@@ -515,6 +533,7 @@ function sheet(){
  sv.onclick=function(){var p=st.pend;st.pend=null;
   var comment=(s.querySelector('#cm')||{value:''}).value;
   var c=stage.querySelector('.card');if(c){c.style.transition='transform .25s,opacity .25s';fly(c,'Abweichung')}
+  countTags(p.ax,p.tags);
   s.remove();commit({v:'Abweichung',ax:p.ax,tags:p.tags,s:p.s,comment:comment})}}
 
 // ---- Speichern + Undo ----
